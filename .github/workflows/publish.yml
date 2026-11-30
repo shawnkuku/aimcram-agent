@@ -1,7 +1,8 @@
 name: Publish
 
+# 只允许通过 tag 发布：tag vX.Y.Z、GitHub Release、npm latest 三者天然对齐。
+# 发布失败时重跑该 tag 的 workflow，不要用 workflow_dispatch 绕过。
 on:
-  workflow_dispatch:
   push:
     tags:
       - 'v*'
@@ -10,7 +11,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -33,6 +34,28 @@ jobs:
             exit 1
           fi
 
+      - name: 检查 npm 是否已存在该版本
+        id: published
+        run: |
+          spec="$(node -p "require('./package.json').name + '@' + require('./package.json').version")"
+          if npm view "$spec" version >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "$spec 已发布，跳过 npm publish"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - run: npm publish
+        if: steps.published.outputs.exists == 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME 已存在，跳过"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          fi
