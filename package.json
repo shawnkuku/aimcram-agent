@@ -1,7 +1,7 @@
 {
-  "name": "@aimcram/agent",
-  "version": "1.0.6",
-  "description": "基于 DeepSeek Harness 的智能学习库生成 Agent（三模式：指定源 / 自主爬取 / 混合）",
+  "name": "@aimcram/dsh-plugin",
+  "version": "1.0.7",
+  "description": "DeepSeek Harness 插件：把资料或主题生成为可直接导入 AimCram 的学习库",
   "type": "module",
   "main": "./dsh-plugin/index.mjs",
   "bin": {
@@ -31,12 +31,21 @@
   },
   "keywords": [
     "dsh",
+    "dsh-plugin",
     "deepseek-harness",
     "aimcram",
     "study-library",
     "kShare",
     "学习库"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shawnkuku/aimcram-agent.git"
+  },
+  "homepage": "https://www.aimcram.aimlocal.xyz/#agent",
+  "bugs": {
+    "url": "https://github.com/shawnkuku/aimcram-agent/issues"
+  },
   "license": "MIT",
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",

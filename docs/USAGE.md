@@ -209,7 +209,7 @@ node cli.mjs verify out/jiakao-1.0.0.zip --strict
 外部用户直接装 npm 包：
 
 ```bash
-dsh plugin --profile desktop add @aimcram/agent
+dsh plugin --profile desktop add @aimcram/dsh-plugin
 ```
 
 本地开发时换成包根的绝对路径（必须是含 `package.json` 的目录，不是 `dsh-plugin/`）：
@@ -223,8 +223,8 @@ dsh plugin --profile desktop add /path/to/aimcram-agent
 ### 8.2 不装插件，直接用 CLI
 
 ```bash
-npx @aimcram/agent doctor
-npx @aimcram/agent generate --topic "系统架构设计" --pages 6
+npx @aimcram/dsh-plugin doctor
+npx @aimcram/dsh-plugin generate --topic "系统架构设计" --pages 6
 ```
 
 本仓库内开发时用 `node cli.mjs ...` 等价替代。
