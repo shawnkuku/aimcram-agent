@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { normalizeRecord, parseTextQuestions, importLibrary } from '../src/import.mjs';
+import { ensureQuestionChapters } from '../src/chapters.mjs';
 import { extractFile } from '../src/extract/index.mjs';
 
 test('JSONL 直采：判断题答案归一为正确/错误', () => {
@@ -273,4 +274,23 @@ test('直采后补生成知识图谱与案例精析', async () => {
   assert.equal(lib.meta.counts.byType.case, 1);
   assert.ok(lib.knowledge && lib.knowledge.plates.length >= 1);
   assert.ok(fs.existsSync(path.join(path.dirname(out.mdPath), 'images', 'plate-01.svg')));
+});
+
+test('缺少章节树时按内容自动生成章节并分配', async () => {
+  const questions = [
+    { stem: '信息化发展阶段如何划分？', tags: ['信息化发展'] },
+    { stem: '数字中国建设包含哪些内容？', tags: ['信息化发展'] },
+    { stem: '项目范围管理有哪些过程？', tags: ['项目管理'] }
+  ];
+  const res = await ensureQuestionChapters(questions);
+  assert.equal(res.generated, true);
+  assert.deepEqual([...new Set(questions.map((q) => q.chapter))].sort(), ['信息化发展', '项目管理']);
+
+  const partial = [
+    { chapter: '信息化发展', stem: '信息化发展阶段如何划分？' },
+    { chapter: '未分类', stem: '信息系统由哪些部分组成？' }
+  ];
+  const kept = await ensureQuestionChapters(partial);
+  assert.equal(kept.generated, false, '已有章节树时只补占位题，不重建');
+  assert.equal(partial[1].chapter, '信息化发展');
 });

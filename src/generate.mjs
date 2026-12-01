@@ -625,14 +625,41 @@ function fallbackQuestion(sec) {
 
 export function normalizeQuestions(raw, outline, { questionsPerSection = 2, stats, fillFallback = true } = {}) {
   const index = new Map();
+  const byChapter = new Map();
+  const bySection = new Map();
+  const norm = (s) => String(s ?? '')
+    .replace(/^第[一二三四五六七八九十百零\d]+[章节部分]\s*[：:]?\s*/, '')
+    .replace(/^\d+(\.\d+)*\s*/, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
   for (const ch of outline.chapters) {
-    for (const sec of ch.sections) index.set(`${ch.name}||${sec.name}`, sec);
+    for (const sec of ch.sections) {
+      index.set(`${ch.name}||${sec.name}`, sec);
+      const ck = norm(ch.name);
+      if (ck && !byChapter.has(ck)) byChapter.set(ck, sec);
+      const sk = norm(sec.name);
+      if (sk && !bySection.has(sk)) bySection.set(sk, sec);
+    }
   }
+  /* 模型给的章节名和目录对不上时，按内容宽松匹配；仍匹配不到就归入第一章，避免整题丢失 */
+  const loose = (map, name) => {
+    const key = norm(name);
+    if (!key) return null;
+    if (map.has(key)) return map.get(key);
+    for (const [k, sec] of map) {
+      if (k.includes(key) || key.includes(k)) return sec;
+    }
+    return null;
+  };
+  const fallbackSec = outline.chapters[0]?.sections?.[0] || null;
   const list = Array.isArray(raw?.sections) ? raw.sections : [];
   for (const entry of list) {
     if (!entry || typeof entry !== 'object') continue;
     const sec = index.get(`${entry.chapter}||${entry.section}`)
-      || [...index.values()].find((s) => s.name === entry.section || s.name.endsWith(entry.section));
+      || [...index.values()].find((s) => s.name === entry.section || s.name.endsWith(entry.section))
+      || loose(byChapter, entry.chapter)
+      || loose(bySection, entry.section)
+      || fallbackSec;
     if (!sec) continue;
     for (const q of Array.isArray(entry.questions) ? entry.questions : []) {
       const normalized = normalizeQuestion(q, sec.name.replace(/^\d+(\.\d+)*\s*/, ''));

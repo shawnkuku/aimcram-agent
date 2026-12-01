@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { AgentError } from './errors.mjs';
+import { ensureQuestionChapters } from './chapters.mjs';
 import { renderLibraryMarkdown, renderPlateSvg, sourceDigest, generateCases, generateKnowledgeGraph, buildExamFocus, backfillCaseCategories, attachFigures } from './generate.mjs';
 import { ensureDir } from './util.mjs';
 
@@ -257,7 +258,7 @@ const AI_EXTRACT_SYSTEM = `你是题库解析器。用户会给你一段资料�
       "options": [{ "key": "A", "text": "选项原文" }],
       "answer": "单选写 B；多选写 AB；判断写 正确/错误",
       "explanation": "解析或判断依据；资料没有就写简要依据",
-      "chapter": "所属章节名；没有就写 未分类",
+      "chapter": "所属章节名（2-12 字，按题目内容归纳；多道题主题相近时用同一个名称）",
       "difficulty": "易|中|难"
     }
   ]
@@ -632,6 +633,8 @@ export async function importLibrary({
   }
 
   /* 章 → 题型小节，保持来源顺序；未分类排最后 */
+  reporter?.stage('import', 57, '检查章节树');
+  await ensureQuestionChapters(limited, { llm, reporter });
   const chapterMap = new Map();
   for (const q of limited) {
     if (!chapterMap.has(q.chapter)) chapterMap.set(q.chapter, { name: q.chapter, sections: new Map() });

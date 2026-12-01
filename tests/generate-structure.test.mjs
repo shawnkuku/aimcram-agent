@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { runPipeline } from '../src/pipeline.mjs';
 import { verifyPack } from '../src/pack.mjs';
-import { planStructure, applyOutlineMeta, isShellQuestion, planSectionTargets } from '../src/generate.mjs';
+import { planStructure, applyOutlineMeta, isShellQuestion, planSectionTargets, normalizeQuestions } from '../src/generate.mjs';
 import { AgentError } from '../src/errors.mjs';
 import { HarnessLLM } from '../src/llm-harness.mjs';
 import { makeTempDir } from './helpers.mjs';
@@ -569,4 +569,31 @@ test('题量按章/节考试权重分配，而不是按章节平均', () => {
   // 未给总题量时，同样按权重缩放，不退回平均
   const scaled = [...planSectionTargets(outline, 3).values()];
   assert.ok(scaled[0] > scaled[2], '每节题量模式下高频章也应更多');
+});
+
+test('模型给错章节名时不丢题：按内容宽松归章，未知章归入首章', () => {
+  const sec = (name) => ({ name, summary: `${name}摘要`, points: [], questions: [] });
+  const outline = {
+    chapters: [
+      { name: '第1章 总则与申请条件', sections: [sec('1.1 基础概念')] },
+      { name: '第2章 考试与记分', sections: [sec('2.1 科目一考试')] }
+    ]
+  };
+  const q = (stem) => ({
+    type: 'single',
+    stem,
+    options: ['甲选项', '乙选项', '丙选项', '丁选项'],
+    answer: 'A',
+    analysis: '依据本节规定，甲选项符合要求，其余选项均不符合。',
+    difficulty: '中'
+  });
+  normalizeQuestions({
+    sections: [
+      { chapter: '考试与记分', section: '科目一考试', questions: [q('记分周期如何计算？')] },
+      { chapter: '题库里不存在的章', section: '不存在的节', questions: [q('驾驶证如何换证？')] }
+    ]
+  }, outline, { questionsPerSection: 2 });
+
+  assert.equal(outline.chapters[1].sections[0].questions.length, 1, '章名对不上时按内容归到对应章');
+  assert.equal(outline.chapters[0].sections[0].questions.length, 1, '完全对不上的题也要有归属，不能丢');
 });
