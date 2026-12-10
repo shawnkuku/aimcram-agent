@@ -253,6 +253,7 @@ const generate = {
       exam: { type: 'string' },
       year: { type: 'number' },
       author: { type: 'string' },
+      language: { type: 'string', description: '内容语言（BCP 47，如 zh-CN / en / ja），默认按主题自动判断' },
       tags: { type: 'array', items: { type: 'string' } },
       mock: { type: 'boolean', description: '离线确定性生成（不调用 DeepSeek）' },
       emitAppDir: { type: 'string', description: '同时输出 data.js / kb.js 的目录' },
@@ -302,6 +303,7 @@ const generate = {
           exam: args.exam,
           year: args.year,
           author: args.author,
+          language: args.language,
           tags: asArray(args.tags)
         }
       });

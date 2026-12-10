@@ -111,6 +111,21 @@ node cli.mjs generate --topic 系统架构设计 --source samples/architecture-n
   --author "AimCram Learning Agent" --tags "架构,软考"
 ```
 
+### 4.4 内容语言（多语种）
+
+```bash
+# 面向英文用户：标题、章节名、题干、选项、解析、知识图谱、案例都用英文
+node cli.mjs generate --topic "Computer Networks" --source ./notes.md --language en
+
+# 其他语言同样传 BCP 47 标签
+node cli.mjs generate --topic "データベース設計" --source ./db.md --language ja
+```
+
+- `--language` 接受 `zh-CN` / `en` / `en-US` / `ja` / `ko` / `fr` / `de` / `es` 等 BCP 47 标签，也可写 `english` / `chinese`。
+- 不传时按主题自动推断：主题含中日韩字符 → `zh-CN`，其余 → `en`。
+- 只影响自然语言字段；JSON 键名与枚举值保持稳定（`difficulty` 仍为 `易/中/难`，判断题 `answer` 仍为 `正确/错误`），避免破坏 App 与 kshare 校验。
+- 包内 `manifest.json`、`content/library.json` 与 Markdown frontmatter 的 `language` 会写入同一标签。
+
 ## 第 5 步：模式二（联网检索抓取）
 
 ```bash
@@ -173,7 +188,23 @@ node cli.mjs generate --topic 系统架构设计 --source samples/architecture-n
 
 `verify` 退出码：0 通过，1 失败。常见错误码含义见第 10 步。
 
-### 7.1 多学科合并成一个 ZIP
+### 7.1 多科目批量生成
+
+把一个年级/学科组的资料放进同一个目录，**每个文件视为一个科目**，一次生成多个独立题库包：
+
+```bash
+# 目录结构：一年级/语文.jsonl、一年级/数学.jsonl、一年级/科学.pdf ……
+node cli.mjs batch ./一年级 --category 一年级 --version 1.0.0 --out out/
+```
+
+- 结构化题库（jsonl / json / csv / xlsx）默认按原题直采；md / pdf / docx / txt / html / 图片按资料智能生成；
+- `--mode auto|import|sources|combined` 可强制统一模式；
+- 每个科目独立产出 `<slug>-<version>` 目录与 ZIP，某个科目失败不会中断其它科目；
+- slug 默认由文件名生成；中文文件名会得到稳定的 `subject-xxxxxxxx` 标识；
+- `--json-progress` 逐行输出 `batch` / `progress` / `result` 事件，便于管理台或脚本消费；
+- 目录里不要放 README、说明等无关文件，否则也会被当作一个科目。
+
+### 7.2 多学科合并成一个 ZIP
 
 多个主题/学科分别生成后，用 `bundle` 收成一个合集 ZIP，传输时只传一个文件：
 
@@ -190,7 +221,7 @@ node cli.mjs verify out/jiakao-1.0.0.zip --strict
 - 子包内容不改写，解包后仍可单独 `verify` / 导入；
 - 同名合集已存在时报 `LA015`，提升 `--version` 或加 `--force`。
 
-### 7.2 生成之后：导入 AimCram 刷题
+### 7.3 生成之后：导入 AimCram 刷题
 
 产物是可直接导入的学习库包，不需要解压或转换：
 

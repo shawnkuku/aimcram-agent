@@ -62,6 +62,9 @@ export function createReporter(options = {}) {
       detail: raw.detail ?? null,
       at: new Date(now()).toISOString()
     };
+    /* 批量生成时标记当前科目，单科目事件保持原样 */
+    if (raw.subject) event.subject = String(raw.subject);
+    if (raw.item) event.item = Number(raw.item);
     events.push(event);
     if (json) {
       if (!quiet) stream.write(JSON.stringify({ type: 'progress', ...event }) + '\n');

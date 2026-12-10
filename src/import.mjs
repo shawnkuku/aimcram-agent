@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { AgentError } from './errors.mjs';
 import { ensureQuestionChapters } from './chapters.mjs';
-import { renderLibraryMarkdown, renderPlateSvg, sourceDigest, generateCases, generateKnowledgeGraph, buildExamFocus, backfillCaseCategories, attachFigures } from './generate.mjs';
+import { renderLibraryMarkdown, renderPlateSvg, sourceDigest, generateCases, generateKnowledgeGraph, buildExamFocus, backfillCaseCategories, attachFigures, normalizeCase, normalizePlates, languageDirective } from './generate.mjs';
 import { ensureDir } from './util.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -290,7 +290,7 @@ function splitForAI(text, size = 6000, maxChunks = 12) {
  * 规则解析失败或明显不完整时，用模型把资料转成标准题目。
  * 返回的是原始记录，后续仍走 normalizeRecord / 去重 / 科目过滤。
  */
-async function aiExtractQuestions({ llm, text, reporter }) {
+async function aiExtractQuestions({ llm, text, reporter, language = 'zh-CN' }) {
   const chunks = splitForAI(text);
   const questions = [];
   let failed = 0;
@@ -298,7 +298,7 @@ async function aiExtractQuestions({ llm, text, reporter }) {
     reporter?.stage('import', 45, `AI 解析资料 ${i + 1}/${chunks.length} 段`);
     try {
       const raw = await llm.chatJSON({
-        system: AI_EXTRACT_SYSTEM,
+        system: AI_EXTRACT_SYSTEM + languageDirective(language),
         user: `资料片段（第 ${i + 1}/${chunks.length} 段）：\n"""\n${chunks[i]}\n"""\n请抽取其中全部可作答的题目。`,
         maxTokens: 6000,
         temperature: 0.1
@@ -415,7 +415,7 @@ function chapterQuestions(chapter) {
 /**
  * 题目不足时用模型按章补题；没有模型或调用失败则保留缺口并在报告中标注。
  */
-async function topUpQuestions({ chapters, need, llm, sourceText, reporter }) {
+async function topUpQuestions({ chapters, need, llm, sourceText, reporter, language = 'zh-CN' }) {
   const existingCounts = chapters.map((ch) => chapterQuestions(ch).length);
   const totalExisting = existingCounts.reduce((a, b) => a + b, 0);
   const shares = chapters.map((ch, i) => {
@@ -441,7 +441,7 @@ async function topUpQuestions({ chapters, need, llm, sourceText, reporter }) {
       let raw = null;
       try {
         raw = await llm.chatJSON({
-          system: TOPUP_SYSTEM,
+          system: TOPUP_SYSTEM + languageDirective(language),
           user: {
             chapter: chapter.name,
             count: want,
@@ -511,7 +511,11 @@ export async function importLibrary({
   config = {}
 }) {
   reporter?.stage('import', 46, '解析资料中的已有题目');
+  const language = meta?.language || 'zh-CN';
   const records = [];
+  /* 题库文件里常附带案例与知识图谱记录：直接复用，不当作题目解析 */
+  const caseRecords = [];
+  const sourcePlates = [];
   let aiExtracted = 0;
   let aiChunks = 0;
   let aiFailedChunks = 0;
@@ -524,7 +528,7 @@ export async function importLibrary({
       && (rows.length === 0 || (text.length > 20000 && rows.length * 5000 < text.length));
     if (likelyMessy) {
       if (llm && typeof llm.chatJSON === 'function') {
-        const ai = await aiExtractQuestions({ llm, text, reporter });
+        const ai = await aiExtractQuestions({ llm, text, reporter, language });
         aiExtracted += ai.questions.length;
         aiChunks += ai.chunks;
         aiFailedChunks += ai.failed;
@@ -534,6 +538,15 @@ export async function importLibrary({
       }
     }
     for (const raw of rows) {
+      const kind = String(raw?.type || '').trim();
+      if (kind === 'case') {
+        caseRecords.push(raw);
+        continue;
+      }
+      if (kind === 'knowledge_graph') {
+        if (Array.isArray(raw?.plates)) sourcePlates.push(...raw.plates);
+        continue;
+      }
       const q = normalizeRecord(raw);
       if (q) records.push({ ...q, sourceTitle: source.title, sourcePath: source.path || '' });
     }
@@ -667,12 +680,36 @@ export async function importLibrary({
   if (missing > 0) {
     if (llm && typeof llm.chatJSON === 'function') {
       const sourceText = sources.map((s) => String(s.text || '')).join('\n');
-      topUp = await topUpQuestions({ chapters, need: missing, llm, sourceText, reporter });
+      topUp = await topUpQuestions({ chapters, need: missing, llm, sourceText, reporter, language });
     } else {
       reporter?.stage('import', 61, `题目不足 ${missing} 道：未配置模型，跳过补题`);
     }
   }
   const totalQuestions = chapters.reduce((n, ch) => n + chapterQuestions(ch).length, 0);
+
+  /* 题库自带的案例与知识图谱：按章挂载 / 直接作为板块，缺失时再交给模型补 */
+  const importedPlates = normalizePlates(sourcePlates, {
+    chapterNames: chapters.map((ch) => ch.name),
+    max: 10
+  });
+  const plateNames = importedPlates.map((p) => p.name);
+  let importedCases = 0;
+  for (const raw of caseRecords) {
+    const wanted = String(raw?.chapter_name || raw?.chapter || '').trim();
+    const chapter = chapters.find((ch) => ch.name === wanted)
+      || chapters.find((ch) => wanted && (ch.name.includes(wanted) || wanted.includes(ch.name)));
+    if (!chapter) continue;
+    const item = normalizeCase(
+      { ...raw, category: raw.categoryLabel || raw.category },
+      { chapterName: chapter.name, plateNames }
+    );
+    if (!item) continue;
+    chapter.cases = chapter.cases || [];
+    chapter.cases.push(item);
+    importedCases += 1;
+  }
+  if (importedCases) reporter?.stage('import', 62, `复用题库内置案例 ${importedCases} 个`);
+  if (importedPlates.length) reporter?.stage('import', 62, `复用题库内置知识图谱 ${importedPlates.length} 个板块`);
 
   const outline = {
     title: meta?.title || topic || '题库直采',
@@ -680,27 +717,29 @@ export async function importLibrary({
     category: meta?.category || '职业资格',
     description: `由 ${sources.map((s) => s.title).join('、')} 直采导入，保留原题题干、选项、答案与解析${topUp.added ? `，并由 agent 补充 ${topUp.added} 道` : ''}。`,
     chapters,
-    plates: []
+    plates: importedPlates
   };
 
   reporter?.stage('import', 62, '根据题库补知识图谱与案例精析');
-  /* 直采不重写题目，但可以基于已入库的题库让模型归纳案例与知识图谱 */
+  /* 直采不重写题目；题库自带的案例/知识图谱优先复用，缺失时才让模型生成 */
   const quality = { platesGenerated: false, caseBatchesFailed: 0, casesTarget: 0, casesGenerated: 0 };
   const canLLM = Boolean(llm && typeof llm.chatJSON === 'function');
   if (canLLM) {
     const digest = sourceDigest(sources, Math.min(Number(config?.maxSourceChars) || 40_000, 40_000));
-    if (Number(caseCount) > 0) {
+    if (!importedCases && Number(caseCount) > 0) {
       reporter?.stage('cases', 63, `生成案例精析（目标 ${caseCount} 个）`);
-      await generateCases({ llm, outline, digest, count: Number(caseCount), reporter, quality });
+      await generateCases({ llm, outline, digest, count: Number(caseCount), reporter, quality, language });
     }
-    reporter?.stage('knowledge', 65, '根据题库生成知识图谱');
-    outline.plates = await generateKnowledgeGraph({
-      llm, outline, digest, reporter, quality, examFocus: buildExamFocus(outline)
-    });
-    backfillCaseCategories(outline);
-  } else if (Number(caseCount) > 0) {
+    if (!outline.plates.length) {
+      reporter?.stage('knowledge', 65, '根据题库生成知识图谱');
+      outline.plates = await generateKnowledgeGraph({
+        llm, outline, digest, reporter, quality, examFocus: buildExamFocus(outline), language
+      });
+    }
+  } else if (!importedCases && Number(caseCount) > 0) {
     reporter?.stage('import', 63, '未配置模型，跳过案例精析与知识图谱');
   }
+  backfillCaseCategories(outline);
 
   const caseTotal = chapters.reduce((n, ch) => n + (ch.cases || []).length, 0);
   outline.plates.forEach((plate, idx) => {
@@ -713,7 +752,7 @@ export async function importLibrary({
   const packMeta = {
     version: '1.0.0',
     updated: new Date().toISOString().slice(0, 10),
-    language: 'zh-CN',
+    language: meta?.language || 'zh-CN',
     ...meta,
     title: outline.title,
     subject: outline.subject,

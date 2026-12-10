@@ -18,6 +18,7 @@ import { AgentError, errorPayload } from './src/errors.mjs';
 import { VERSION, resolveConfig, maskSecret } from './src/config.mjs';
 import { createReporter } from './src/log.mjs';
 import { runPipeline } from './src/pipeline.mjs';
+import { runBatch } from './src/batch.mjs';
 import { createInteractHooks } from './src/interactive.mjs';
 import { verifyPack, unpackPack } from './src/pack.mjs';
 import { buildCollection, verifyCollection, isCollection } from './src/collection.mjs';
@@ -31,6 +32,7 @@ AimCram 智能学习库生成 Agent v${VERSION}
 
 用法：
   node cli.mjs generate [选项]            生成学习库（三模式）
+  node cli.mjs batch <目录> [选项]        多科目批量生成：目录里每个文件视为一个科目
   node cli.mjs interact [选项]           交互式生成：先出大纲交你确认，再逐章生成
   node cli.mjs bundle <包...> [-o 合集.zip]
                                           把多个学习库包打成一个 ZIP 合集
@@ -46,6 +48,20 @@ bundle 选项：
   --version <x.y.z>           合集版本（默认 1.0.0）
   --title <标题>              合集标题
   --force                     覆盖同名合集
+
+batch 选项：
+  <目录> / --dir <目录>       科目目录（必填）：目录下每个文件作为一个科目
+  --mode <auto|import|sources|combined>
+                              auto（默认）：结构化题库（jsonl/json/csv/xlsx）直采，
+                              其它资料（md/pdf/docx/图片等）按资料智能生成
+  --category <分类>           统一分类，例如「一年级」；同时作为标签加入
+  --version <x.y.z>           每个科目的内容版本（默认 1.0.0）
+  --tags <a,b>                追加标签（对每个科目生效）
+  --per-section <N> / --questions <N> / --cases <N>
+  --out <目录>                产物目录（默认 ./out）
+  --mock                      离线生成（不调用模型、不联网）
+  --json-progress             逐行输出 batch / progress / result 事件
+  --force                     覆盖同 slug+version 的旧产物
 
 generate 选项：
   --topic <主题>              学习主题（模式一可省略，自动取首个来源标题）
@@ -65,6 +81,7 @@ generate 选项：
   --slug <slug>               学习库标识（默认由主题生成）
   --version <x.y.z>           内容版本（默认 1.0.0）
   --title / --subject / --category / --license / --exam / --year / --author
+  --language <标签>           内容语言（BCP 47，如 zh-CN / en / ja）；默认按主题自动判断
   --tags <a,b>                标签
   --mock                      不调用 LLM，使用本地确定性生成（离线 / 测试）
   --emit <app>                同时生成 App 运行数据（data.js / kb.js）
@@ -87,6 +104,12 @@ generate 选项：
   # 题库直采：结构化题库（JSONL/JSON/CSV）与 PDF/Word/Excel 资料都能导入
   # 规则认不出的部分会用模型兜底解析（需 DEEPSEEK_API_KEY）
   node cli.mjs generate --topic "驾考科目一" --source ./驾考题库.jsonl --mode import --out ./out
+
+  # 多科目批量：目录里每个文件一个科目（一年级/语文.jsonl、数学.jsonl……）
+  node cli.mjs batch ./一年级 --category 一年级 --version 1.0.0 --out ./out
+
+  # 非中文内容：显式指定语言（标题/题干/解析等自然语言字段都用该语言，键名与难度枚举不变）
+  node cli.mjs generate --topic "Computer Networks" --source ./notes.md --language en
 
   # 离线跑通全链路
   node cli.mjs generate --topic 示例主题 --source ./samples/architecture-notes.md --mock --out ./out
@@ -111,6 +134,7 @@ function parseArgs(argv) {
     const inline = eq > 0 ? a.slice(eq + 1) : null;
     switch (key) {
       case '--topic': opts.topic = take(i, inline); if (inline == null) i++; break;
+      case '--dir': opts.dir = take(i, inline); if (inline == null) i++; break;
       case '--source':
       case '--sources': {
         const value = take(i, inline);
@@ -143,6 +167,7 @@ function parseArgs(argv) {
       case '--exam': opts.meta.exam = take(i, inline); if (inline == null) i++; break;
       case '--year': opts.meta.year = Number(take(i, inline)); if (inline == null) i++; break;
       case '--author': opts.meta.author = take(i, inline); if (inline == null) i++; break;
+      case '--language': opts.meta.language = take(i, inline); if (inline == null) i++; break;
       case '--tags': {
         const value = take(i, inline);
         if (inline == null) i++;
@@ -271,6 +296,56 @@ async function cmdGenerate(opts) {
     reporter.info(out.join('\n'));
   }
   return result;
+}
+
+async function cmdBatch(opts) {
+  const dir = opts.dir || opts.positionals[0];
+  const reporter = createReporter({ json: opts.jsonProgress, quiet: opts.quiet || opts.json });
+  const emit = (ev) => {
+    if (opts.jsonProgress) {
+      process.stdout.write(JSON.stringify({ ...ev, at: new Date().toISOString() }) + '\n');
+      return;
+    }
+    if (opts.quiet) return;
+    if (ev.event === 'start') {
+      reporter.info(`批量生成 ${ev.total} 个科目：${ev.items.map(it => it.name).join('、')}`);
+    } else if (ev.event === 'item-start') {
+      reporter.info(`\n[${ev.index}/${ev.total}] ${ev.name}（${ev.mode}）`);
+    } else if (ev.event === 'item-done') {
+      if (ev.ok) {
+        const q = ev.counts && ev.counts.questions != null ? `${ev.counts.questions} 题` : '';
+        reporter.info(`  ✓ ${ev.slug}${q ? ' · ' + q : ''}`);
+      } else {
+        const e = ev.error || {};
+        reporter.info(`  ✗ ${ev.name}：${e.code ? '[' + e.code + '] ' : ''}${e.message || '生成失败'}`);
+      }
+    }
+  };
+
+  const summary = await runBatch({
+    dir,
+    outDir: opts.out,
+    mode: opts.mode,
+    mock: opts.mock,
+    perSection: opts.perSection,
+    questionCount: opts.questionCount,
+    caseCount: opts.caseCount,
+    meta: { version: opts.meta.version, category: opts.meta.category, language: opts.meta.language },
+    tags: opts.tags,
+    force: opts.force,
+    reporter,
+    onEvent: emit
+  });
+
+  if (opts.jsonProgress) {
+    reporter.result(summary);
+  } else if (opts.json) {
+    process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
+  } else if (!opts.quiet) {
+    reporter.info(`\n批量完成：成功 ${summary.succeeded} 个，失败 ${summary.failed} 个 → ${summary.outDir}`);
+  }
+  process.exitCode = summary.failed ? 1 : 0;
+  return summary;
 }
 
 function cmdBundle(opts) {
@@ -493,6 +568,7 @@ async function main() {
   if (opts.cmd === 'help' || opts.cmd === '-h' || opts.cmd === '--help') usage(0);
   try {
     if (opts.cmd === 'generate' || opts.cmd === 'run') await cmdGenerate(opts);
+    else if (opts.cmd === 'batch') await cmdBatch(opts);
     else if (opts.cmd === 'interact') await cmdInteract(opts);
     else if (opts.cmd === 'bundle') cmdBundle(opts);
     else if (opts.cmd === 'verify') cmdVerify(opts, opts.positionals[0]);

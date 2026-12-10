@@ -40,6 +40,26 @@ function resolveMode(mode, hasInputs) {
   return mode;
 }
 
+/**
+ * 内容语言：显式 --language 优先；未指定时按主题推断（中日韩字符 → zh-CN，其余 → en）。
+ * 只影响自然语言字段，JSON 键名与枚举值（difficulty / 判断答案）保持原样。
+ */
+function normalizeLanguage(value, topic) {
+  const raw = String(value || '').trim();
+  if (raw) {
+    const lower = raw.toLowerCase();
+    if (['chinese', '中文', '简体中文'].includes(lower)) return 'zh-CN';
+    if (['english', '英文'].includes(lower)) return 'en';
+    const m = /^([a-zA-Z]{2,3})(?:[_-]([a-zA-Z]{2}))?$/.exec(raw);
+    if (m) return `${m[1].toLowerCase()}${m[2] ? '-' + m[2].toUpperCase() : ''}`;
+    throw new AgentError('LA012', `无法识别的语言：${raw}`, {
+      hint: '使用 BCP 47 语言标签，如 zh-CN / en / en-US / ja / ko'
+    });
+  }
+  if (/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(String(topic || ''))) return 'zh-CN';
+  return topic ? 'en' : 'zh-CN';
+}
+
 async function readClipboard() {
   const r = spawnSync('pbpaste', [], { encoding: 'utf8', timeout: 5000 });
   if (r.status !== 0) throw new AgentError('LA004', '读取剪贴板失败（仅 macOS 支持 @clipboard）');
@@ -275,6 +295,7 @@ export async function runPipeline(params = {}) {
     slug,
     version,
     updated,
+    language: normalizeLanguage(params.meta?.language, topic),
     license: params.meta?.license || 'CC-BY-NC-4.0',
     exam: params.meta?.exam || '',
     year: params.meta?.year || '',

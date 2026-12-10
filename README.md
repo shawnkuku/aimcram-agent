@@ -86,7 +86,7 @@ dsh plugin --profile desktop add @aimcram/dsh-plugin
 - 官网插件区：<https://www.aimcram.aimlocal.xyz/#agent>
 - npm：<https://www.npmjs.com/package/@aimcram/dsh-plugin>
 - 源码：<https://github.com/shawnkuku/aimcram-agent>
-- DSH 插件商店：仓库已带 `dsh-plugin` topic，npm 发布后商店可自动收录并生成一键安装命令
+- DSH 插件商店：dshmarket.com 的数据源是 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 的 `data/plugins/`；已提交收录条目 [PR #22229](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/22229)，合并后即可在市场中搜索到。仅发布 npm 或添加 `dsh-plugin` topic 不会自动上架
 
 ## 5. 用 CLI（可选）
 
@@ -95,6 +95,7 @@ dsh plugin --profile desktop add @aimcram/dsh-plugin
 ```bash
 npx @aimcram/dsh-plugin doctor
 npx @aimcram/dsh-plugin generate --topic 系统架构设计 --source ./notes.md --out out
+npx @aimcram/dsh-plugin batch ./一年级 --category 一年级 --out out   # 每个文件一个科目
 npx @aimcram/dsh-plugin verify out/study-xxxx-1.0.0.zip --strict
 ```
 

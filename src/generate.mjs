@@ -161,6 +161,42 @@ const CASE_SYSTEM = `你是案例教学专家，负责为课程编写可直接�
 6. 内容必须来自给定大纲与资料，不编造资料外的事实；不要出现机构名、二维码、加群等推广信息。
 7. 案例涉及流程、结构、拓扑或数据对比时，必须用 figure 给出图示化数据（结构化 JSON，不要 SVG 或图片链接）：流程/结构用 { "kind": "flow|layers", "title": "...", "items": [...] }，对比用 { "kind": "table", "title": "...", "columns": [...], "rows": [[...]] }；纯文字论述型案例可省略 figure。`;
 
+/* 输出语言：提示词本身用中文，但要求自然语言字段使用目标语言；
+   JSON 键名与枚举（difficulty / 判断答案）保持不变，避免破坏 App 与 kshare 的结构约定。 */
+const LANGUAGE_NAMES = {
+  zh: '简体中文',
+  'zh-CN': '简体中文',
+  'zh-TW': '繁體中文',
+  en: 'English',
+  ja: '日本語',
+  ko: '한국어',
+  fr: 'français',
+  de: 'Deutsch',
+  es: 'español',
+  pt: 'português',
+  ru: 'русский',
+  it: 'italiano',
+  vi: 'Tiếng Việt',
+  th: 'ไทย',
+  id: 'Bahasa Indonesia',
+  ms: 'Bahasa Melayu',
+  tr: 'Türkçe',
+  nl: 'Nederlands',
+  pl: 'polski',
+  ar: 'العربية',
+  hi: 'हिन्दी'
+};
+
+export function languageName(lang) {
+  const key = String(lang || '').trim();
+  return LANGUAGE_NAMES[key] || LANGUAGE_NAMES[key.split('-')[0]] || key || '简体中文';
+}
+
+export function languageDirective(lang) {
+  const name = languageName(lang);
+  return `\n\n输出语言：所有面向用户的自然语言内容（标题、章/节名称、摘要、知识点、题干、选项、解析、标签、知识图谱板块名称与导语、案例材料与解析、案例小问）必须使用${name}撰写；JSON 键名与枚举值保持不变（difficulty 仍为 易/中/难，判断题 answer 仍为 正确/错误），不要翻译键名。`;
+}
+
 /* 入库校验（W003）会拒绝带来源 / 推广词的文本；生成内容里这类词多为正常表述，
    统一换成中性说法，避免整份产物在最后一步校验失败 */
 const BRAND_REPLACE = {
@@ -503,10 +539,11 @@ export function isShellQuestion(q) {
  * 分步大纲（兜底策略）：先只要章名，再逐章展开小节。
  * 只在大纲两次都达不到目标章数时启用——弱模型对“列 N 个章名”的遵循度远高于一次输出整棵树。
  */
-async function stagedOutline({ llm, topic, digest, plan, reporter }) {
+async function stagedOutline({ llm, topic, digest, plan, reporter, language = 'zh-CN' }) {
+  const directive = languageDirective(language);
   const titlesRaw = await llm.chatJSON({
     task: 'outline-titles',
-    system: OUTLINE_TITLES_SYSTEM,
+    system: OUTLINE_TITLES_SYSTEM + directive,
     user: {
       instruction: `只输出 ${plan.chapters} 个章名，按学习顺序排列，只输出 JSON。`,
       topic,
@@ -527,7 +564,7 @@ async function stagedOutline({ llm, topic, digest, plan, reporter }) {
     try {
       const raw = await llm.chatJSON({
         task: 'outline-chapter',
-        system: OUTLINE_EXPAND_SYSTEM,
+        system: OUTLINE_EXPAND_SYSTEM + directive,
         user: {
           instruction: '为该章展开 4–6 个小节与知识点，只输出 JSON。',
           topic,
@@ -880,7 +917,7 @@ function enrichPlates(plates, chapters) {
  * 独立生成详细知识图谱：层级（一级概念 + 二级子概念）与关联（（关联：…））都写进 points，
  * 避免把知识图谱挤在大纲那一次 JSON 里导致板块少、要点浅。
  */
-export async function generateKnowledgeGraph({ llm, outline, digest, reporter, quality, examFocus = [] }) {
+export async function generateKnowledgeGraph({ llm, outline, digest, reporter, quality, examFocus = [], language = 'zh-CN' }) {
   const target = Math.max(6, Math.min(10, outline.chapters.length * 2));
   const chapters = knowledgeSkeleton(outline);
   const focus = Array.isArray(examFocus) ? examFocus : [];
@@ -888,7 +925,7 @@ export async function generateKnowledgeGraph({ llm, outline, digest, reporter, q
     reporter?.stage('knowledge', 60, `生成知识图谱（目标 ${target} 个板块）`);
     const raw = await withHeartbeat(reporter, 'knowledge', 60, `生成知识图谱（${target} 个板块）`, () => llm.chatJSON({
       task: 'plates',
-      system: PLATES_SYSTEM,
+      system: PLATES_SYSTEM + languageDirective(language),
       user: {
         instruction: `为以下大纲生成 ${target} 个知识板块，只输出 JSON；板块要覆盖全部章节。`,
         plateTarget: target,
@@ -1151,7 +1188,7 @@ export function planCaseCounts(outline, count) {
  * 生成案例精析：按用户填写的案例数精确分配，先批量请求，缺额再补一次，
  * 最后从章节知识点生成兜底案例，保证条目数与配置完全一致。
  */
-export async function generateCases({ llm, outline, digest, count, reporter, quality }) {
+export async function generateCases({ llm, outline, digest, count, reporter, quality, language = 'zh-CN' }) {
   const plan = planCaseCounts(outline, count).filter((x) => x.count > 0);
   if (!plan.length) return 0;
   const plateNames = (outline.plates || []).map((p) => p.name);
@@ -1180,7 +1217,7 @@ export async function generateCases({ llm, outline, digest, count, reporter, qua
     try {
       const raw = await withHeartbeat(reporter, 'cases', 71, `生成案例：${label}（${want} 个）`, () => llm.chatJSON({
         task: 'cases',
-        system: CASE_SYSTEM,
+        system: CASE_SYSTEM + languageDirective(language),
         user: { instruction: `为以下章节写 ${want} 个案例，只输出 JSON。`, ...payload },
         payload,
         maxTokens: Math.min(8000, Math.max(4000, want * 1800))
@@ -1311,6 +1348,8 @@ export async function generateCases({ llm, outline, digest, count, reporter, qua
  * 从而把「采集 → 大纲确认 → 逐章生成」拆成可暂停的两段。
  */
 export async function generateOutlineRaw({ topic, sources, llm, config, reporter, meta }) {
+  const language = meta?.language || 'zh-CN';
+  const directive = languageDirective(language);
   const digest = sourceDigest(sources, config.maxSourceChars);
   const plan = planStructure(sources, config);
   const quality = {
@@ -1331,7 +1370,7 @@ export async function generateOutlineRaw({ topic, sources, llm, config, reporter
   try {
     outlineRaw = await llm.chatJSON({
       task: 'outline',
-      system: OUTLINE_SYSTEM,
+      system: OUTLINE_SYSTEM + directive,
       user: {
         instruction: '根据以下资料整理学习库大纲，只输出 JSON。',
         topic,
@@ -1358,7 +1397,7 @@ export async function generateOutlineRaw({ topic, sources, llm, config, reporter
     try {
       const retryRaw = await llm.chatJSON({
         task: 'outline',
-        system: OUTLINE_SYSTEM,
+        system: OUTLINE_SYSTEM + directive,
         user: {
           instruction:
             `上一版只有 ${outline.chapters.length} 章，不满足 structure.chapters=${plan.chapters}。`
@@ -1383,7 +1422,7 @@ export async function generateOutlineRaw({ topic, sources, llm, config, reporter
   // 一次调用失败，或两次都达不到目标章数时，改为分步生成：先章名，再逐章展开。
   if (!outline || outline.chapters.length < plan.chapters) {
     try {
-      const staged = await stagedOutline({ llm, topic, digest, plan, reporter });
+      const staged = await stagedOutline({ llm, topic, digest, plan, reporter, language });
       if (staged) {
         const base = outlineRaw ? { ...outlineRaw, chapters: staged } : { title: topic, chapters: staged };
         const rebuilt = applyOutlineMeta(normalizeOutline(base, { topic, config }), meta);
@@ -1413,6 +1452,8 @@ export async function generateStudyLibrary({
   questionsPerSectionOverride, questionCount = 0, caseCount = 0, chapterHook
 }) {
   const qps = questionsPerSectionOverride || config.questionsPerSection;
+  const language = meta?.language || 'zh-CN';
+  const questionSystem = QUESTION_SYSTEM + languageDirective(language);
   let quality;
   if (outline) {
     // 交互式流程已生成并确认大纲，这里跳过重复出大纲，直接进入出题。
@@ -1436,7 +1477,7 @@ export async function generateStudyLibrary({
 
   // 案例精析：用户填写了案例数才生成；知识图谱还没生成，category 先留空。
   if (caseCount > 0) {
-    await generateCases({ llm, outline, digest, count: caseCount, reporter, quality });
+    await generateCases({ llm, outline, digest, count: caseCount, reporter, quality, language });
   }
 
   // 题量按考试权重分摊：高频章/节多出题，低频章/节少出题，不再按章节平均分配。
@@ -1465,7 +1506,7 @@ export async function generateStudyLibrary({
       try {
         return await withHeartbeat(reporter, 'questions', pct, label, () => llm.chatJSON({
           task: 'questions',
-          system: QUESTION_SYSTEM,
+          system: questionSystem,
           user: { instruction: '为以下章节出题，只输出 JSON；每个小节按 count 精确出题，不要多也不要少。', ...payload },
           payload,
           maxTokens: budgetOf(entries)
@@ -1516,7 +1557,7 @@ export async function generateStudyLibrary({
       try {
         return await withHeartbeat(reporter, 'questions', 70, `补题第 ${i + 1}/${weakBatches.length} 批`, () => llm.chatJSON({
           task: 'questions',
-          system: QUESTION_SYSTEM,
+          system: questionSystem,
           user: { instruction: '以下小节题量不足，请为每个小节按 count 补齐到目标题量，不要重复也不要用空壳题。', ...payload },
           payload,
           maxTokens: Math.min(8000, Math.max(2000, entries.reduce((n, { ch, sec }) => n + missingOf(ch, sec), 0) * 260 + 1200))
@@ -1541,7 +1582,7 @@ export async function generateStudyLibrary({
 
   // 选择题与案例精析都完成后，最后一步才生成知识图谱。
   outline.plates = await generateKnowledgeGraph({
-    llm, outline, digest, reporter, quality, examFocus: buildExamFocus(outline)
+    llm, outline, digest, reporter, quality, examFocus: buildExamFocus(outline), language
   });
   backfillCaseCategories(outline);
   reporter?.stage(
@@ -1635,7 +1676,7 @@ export function renderLibraryMarkdown({ meta, outline }) {
   if (meta.exam) lines.push(`exam: ${yamlValue(meta.exam)}`);
   if (meta.year) lines.push(`year: ${meta.year}`);
   lines.push(`author: ${yamlValue(meta.author || 'AimCram Learning Agent')}`);
-  lines.push('language: zh-CN');
+  lines.push(`language: ${meta.language || 'zh-CN'}`);
   if (meta.tags?.length) lines.push(`tags: [${meta.tags.map((t) => yamlValue(t)).join(', ')}]`);
   lines.push(`description: ${yamlValue(outline.description)}`);
   lines.push(`x-generator: ${meta.generator}`);
