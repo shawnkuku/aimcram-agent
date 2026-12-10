@@ -139,6 +139,50 @@ node cli.mjs eval # 提取质量评测
 
 插件遵循 DSH 的 Cordis 契约：`export const name` / `export const inject = ['tools']` / `export function apply(ctx)`，用 `ctx.tools.register()` 注册工具，`ctx.inject(['commands'], ...)` 延迟注册斜杠命令；激活阶段不加载第三方 DOM 依赖。
 
+## 8. 发布与上架
+
+npm 发版与 dshmarket 收录是两条独立流程；发版不会自动上架，收录后也不再需要为每个版本重复提交。
+
+### 8.1 发布 npm 新版本
+
+发布只认 tag：`.github/workflows/publish.yml` 在 `vX.Y.Z` tag 上运行测试，校验 tag 与 `package.json` 版本一致后执行 `npm publish`，并创建 GitHub Release。
+
+```bash
+cd services/aimcram-agent
+npm version minor --no-git-tag-version   # 按变更选择 patch / minor / major
+npm test
+
+git add package.json package-lock.json README.md
+git commit -m "chore(agent): 发布 v1.1.0"
+git push origin main                     # 触发 sync-agent，自动同步到独立仓库
+
+# 等 sync-agent 完成后，在独立仓库的 main 提交上打 tag
+git fetch agent
+git tag v1.1.0 agent/main
+git push agent v1.1.0
+
+npm view @aimcram/dsh-plugin version     # 确认已发布
+```
+
+> npm / pnpm 对 24 小时内发布的新版本有安装冷却：`dsh plugin add` 默认会落到满 24 小时的最新版；需要立刻试用时写明确版本号（`@1.1.0`），或加 `--config.minimum-release-age=0`。
+
+### 8.2 上架 dshmarket
+
+[dshmarket.com](https://dshmarket.com/) 读取 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 的 `data/plugins/` 目录，**不会自动抓取 npm 包**。需要向该仓库提交一个条目文件 `data/plugins/shawnkuku__aimcram-agent.yml`：
+
+```yaml
+url: https://github.com/shawnkuku/aimcram-agent
+name: shawnkuku/aimcram-agent
+category: tools
+description:
+  en: One-line description ending with a period.
+  zh: 一句话中文描述。
+```
+
+收录要求：仓库公开满 1 天、带 `dsh-plugin` topic、`package.json` 声明 `dsh.bundle`、代码真实可用。PR 合并后条目长期有效；之后发布 npm 新版本无需重新提交，市场展示的是 npm 最新版。
+
+当前收录条目：[PR #22229](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/22229)。
+
 ## License
 
 [MIT](LICENSE)

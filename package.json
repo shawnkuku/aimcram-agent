@@ -1,6 +1,6 @@
 {
   "name": "@aimcram/dsh-plugin",
-  "version": "1.0.7",
+  "version": "1.1.0",
   "description": "DeepSeek Harness 插件：把资料或主题生成为可直接导入 AimCram 的学习库",
   "type": "module",
   "main": "./dsh-plugin/index.mjs",
